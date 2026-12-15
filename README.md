@@ -1,218 +1,106 @@
-# 🔍 Low-Latency Edge-Based Object Detection
+# Low-latency edge object detection with model optimization
 
-<div align="center">
+How much faster can YOLOv8 run on a CPU, and what does each optimization cost in accuracy?
+This repo answers that with measurements: INT8/FP16 quantization in ONNX Runtime,
+structured pruning with distillation, and input resolution, all evaluated on the full
+Pascal VOC2007 test set (4952 images) and timed on the same machine.
 
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://python.org)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.1+-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org)
-[![ONNX](https://img.shields.io/badge/ONNX-1.15+-005CED?logo=onnx&logoColor=white)](https://onnx.ai)
-[![YOLOv8](https://img.shields.io/badge/YOLO-v8/v9/v10/v11-00FFFF)](https://ultralytics.com)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi)](https://fastapi.tiangolo.com)
-[![React](https://img.shields.io/badge/React-18.3-61DAFB?logo=react)](https://reactjs.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI/CD](https://github.com/yourusername/edge-ai-detection/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/yourusername/edge-ai-detection/actions)
+The full write-up, including the experiments that did not work, is in
+[report/REPORT.md](report/REPORT.md).
 
-**Production-grade real-time object detection system optimized for edge deployment.**  
-Achieves **4.17× speedup** over FP32 baseline with only **3.7% mAP reduction** on MS COCO.
+## Main results
 
-[Live Demo](https://demo.edge-ai.ai) · [Research Report](research/report.md) · [API Docs](https://api.edge-ai.ai/docs) · [Docker Hub](https://hub.docker.com/r/edge-ai/detection)
+Latency is the median of 300 runs at batch size 1 with 1 and 2 threads on a 2-core
+Xeon VM with AVX-512 VNNI and AMX (ONNX Runtime 1.29, CPU provider). mAP is on VOC2007 test using
+the pretrained COCO weights, with no training on VOC.
 
-</div>
+| Model | Input | Precision | mAP50 | mAP50-95 | 1 thread (ms) | 2 threads (ms) | Size (MB) |
+|---|---|---|---|---|---|---|---|
+| YOLOv8n | 640 | FP32 | 0.818 | 0.604 | 99.0 | 61.3 | 12.3 |
+| YOLOv8n | 640 | INT8 | 0.815 | 0.600 | 49.9 | 35.9 | 3.5 |
+| YOLOv8n | 512 | INT8 | 0.815 | 0.610 | 32.3 | 24.1 | 3.5 |
+| YOLOv8n | 416 | INT8 | 0.797 | 0.591 | 20.8 | 16.7 | 3.4 |
+| YOLOv8n | 320 | INT8 | 0.757 | 0.555 | 12.7 | 10.4 | 3.4 |
+| YOLOv8s | 640 | FP32 | 0.867 | 0.669 | 277.9 | 160.8 | 42.8 |
+| YOLOv8s | 416 | INT8 | 0.860 | 0.668 | 43.9 | 28.8 | 11.2 |
+| YOLOv8s | 320 | INT8 | 0.838 | 0.641 | 26.6 | 19.6 | 11.1 |
+| YOLOv8n, 25% pruned + KD | 640 | INT8 | 0.445 | 0.259 | 44.3 | 36.1 | 2.2 |
 
----
+All 35 evaluated variants are in [results/summary.csv](results/summary.csv).
 
-## 🏗 Architecture
+![latency vs accuracy](figures/pareto_latency_vs_map.png)
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                   React Dashboard (TypeScript)                    │
-│         Live Feed │ Analytics │ Models │ Settings │ Alerts       │
-└────────────────────────┬────────────────────────────────────────┘
-                         │ REST + WebSocket
-┌────────────────────────▼────────────────────────────────────────┐
-│                 FastAPI Backend (Async)                           │
-│  Detection API │ Model Registry │ Camera Mgmt │ System Metrics   │
-├──────────────────────────────────────────────────────────────────┤
-│                  Inference Engine                                 │
-│  YOLODetector │ ONNXDetector │ TensorRT │ OpenVINO               │
-├──────────────────────────────────────────────────────────────────┤
-│  Feature          │  ByteTrack    │  Alert System                 │
-│  Detection Mode   │  DeepSORT     │  Telegram/Discord/Email      │
-├──────────────────────────────────────────────────────────────────┤
-│                 Optimization Pipeline                             │
-│  Quantization (FP32→FP16→INT8) │ Pruning │ Distillation │ ONNX  │
-└──────────────────────────────────────────────────────────────────┘
-```
+What I took away from it:
 
-## ⚡ Quick Start
+1. YOLOv8s at 320 px in INT8 beats YOLOv8n at 640 px in FP32 on both axes: 3.7x lower
+   latency and +3.7 points mAP50-95. Shrinking the input of a bigger model was a better deal
+   than any optimization of the small one.
+2. Static INT8 is close to free if the head is handled. Quantizing the whole graph gives
+   mAP 0.000, because the last Concat mixes box coordinates (0 to 640) and class scores
+   (0 to 1) under one 8-bit scale and every score rounds to zero. Keeping the decode step in
+   float costs about 7 ms and leaves the model within 0.4 points of FP32.
+3. FP16 does nothing for speed on this CPU (97 ms vs 99 ms). It only halves the file.
+   Dynamic INT8 is slower than FP32 (136 ms) and less accurate.
+4. The calibration method barely mattered. Across MinMax, Entropy and
+   Percentile with 8 to 512 images, mAP50-95 moved within a 0.7-point band, and using
+   more MinMax images did not help.
+5. Pruning YOLOv8n was not worth it here. After pruning 25% of channels the model
+   scores 0 until it is retrained, and two epochs of distillation on CPU brought it back to
+   only 0.26 mAP50-95 while running just 11% faster in INT8 than the unpruned model.
+   Pruning also saves less time than the MAC count suggests: a 50%-pruned model has a quarter of the
+   MACs but is only 30% faster in INT8, and a 10%-pruned model with unaligned channel
+   widths was no faster than the original.
 
-### Docker (Recommended)
+## Reproducing
+
 ```bash
-git clone https://github.com/yourusername/edge-ai-detection.git
-cd edge-ai-detection
-cp .env.example .env
-docker compose up -d
-
-# Open dashboard
-open http://localhost:3000
-# API docs
-open http://localhost:8000/docs
-```
-
-### Local Development
-```bash
-# Backend
-python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn backend.main:app --reload --port 8000
+bash scripts/download_data.sh          # VOC2007, COCO128 and YOLOv8 weights (~900 MB)
+export PYTHONPATH=.
 
-# Frontend
-cd frontend && npm install && npm run dev
+python -c "from edgedet.export import *; export_onnx(load_ultralytics('weights/yolov8n.pt'), 'models/yolov8n_640_fp32.onnx', 640)"
+python scripts/check_evaluator.py --onnx models/yolov8n_640_fp32.onnx --coco128 data/coco128
+python scripts/quant_ablation.py                          # experiment 1
+python scripts/resolution_sweep.py                        # experiment 2
+python scripts/prune_distill.py --ratio 0.25 --epochs 2   # experiment 3
+python scripts/benchmark.py models --threads 1 2          # on an idle machine
+python scripts/pruning_alignment.py
+python scripts/make_figures.py
 ```
 
-### Raspberry Pi / Jetson
-```bash
-bash deployment/raspberry_pi/setup_rpi.sh     # RPi 5
-bash deployment/jetson/setup_jetson.sh         # Jetson
+`scripts/run_all.sh` does the same in one go, with the exact arguments I used. On my 2-core
+VM it takes about 6 hours, mostly evaluation and distillation.
+
+Tests (no downloads needed): `pytest`
+
+## Layout
+
+```
+edgedet/
+  data.py         VOC loading, letterbox, COCO -> VOC class mapping
+  postprocess.py  decode + class-aware NMS in numpy
+  metrics.py      COCO-style mAP with VOC "difficult" handling
+  export.py       PyTorch -> ONNX
+  quantize.py     FP16, dynamic and static INT8, head exclusion levels
+  prune.py        Torch-Pruning setup for YOLOv8, BatchNorm re-estimation
+  distill.py      label-free distillation (resumable)
+  bench.py        latency measurement
+scripts/          one script per experiment, plus figures
+results/          every number in the report, as JSON / CSV
+report/REPORT.md  the write-up
 ```
 
----
+Model files are not committed; the scripts rebuild them.
 
-## 🤖 Supported Models
+## Caveats
 
-| Model | Params | mAP@0.5 | FPS (CPU) | FPS (GPU) |
-|-------|--------|---------|-----------|-----------|
-| YOLOv8n | 3.2M | 0.521 | 23.8 | 287 |
-| YOLOv8s | 11.2M | 0.597 | 12.1 | 165 |
-| YOLOv9c | 25.3M | 0.630 | 4.8 | 72 |
-| YOLOv10n | 2.3M | 0.531 | 28.1 | 301 |
-| YOLOv11n | 2.6M | 0.538 | 26.4 | 298 |
+- One machine, a cloud Xeon with VNNI and AMX. INT8 speedups on an ARM board without
+  dot-product instructions will be smaller, and absolute numbers will differ everywhere.
+- VOC is easier than COCO, so the absolute mAP values are high. Compare variants against
+  each other, not against published COCO numbers.
+- The pruning result reflects a small CPU training budget (2 epochs, 5k unlabeled images).
+  With a GPU and real labels the conclusion could change.
 
----
+## License
 
-## 🔬 Optimization Results
-
-| Config | mAP@0.5 | FPS (CPU) | FPS (Jetson) | Speedup |
-|--------|---------|-----------|--------------|---------|
-| FP32 baseline | 0.521 | 23.8 | 38 | 1.0× |
-| FP16 ONNX | 0.520 | 32.1 | 65 | 1.71× |
-| INT8 ONNX | 0.505 | 54.3 | 104 | 2.74× |
-| INT8 + Pruned | 0.496 | 71.4 | 147 | 3.87× |
-| TensorRT INT8 | 0.496 | — | 187 | **4.17×** |
-
----
-
-## 🎯 Detection Modes
-
-| Mode | Classes | Use Case |
-|------|---------|----------|
-| `all` | 80 COCO classes | General detection |
-| `person` | Person | Occupancy monitoring |
-| `vehicle` | Car, bus, truck, motorcycle | Traffic analysis |
-| `smart_home` | Person, cat, dog | Home security |
-| `security` | Person + vehicles | Surveillance |
-| `office` | Person + office items | Office monitoring |
-
----
-
-## 📦 Model Optimization Pipeline
-
-```bash
-# 1. Export to ONNX
-python -m ml.optimization.onnx.exporter --model yolov8n.pt --output models/onnx/
-
-# 2. Quantize (FP16 + INT8)
-python -m ml.optimization.quantization.quantizer \
-    --input models/onnx/yolov8n_fp32.onnx \
-    --output models/onnx/ \
-    --calibration datasets/calibration/
-
-# 3. Prune
-python -m ml.optimization.pruning.pruner \
-    --model yolov8n.pt --sparsity 0.3 --method structured
-
-# 4. Distill
-python -m ml.optimization.distillation.distiller \
-    --teacher yolov8l.pt --student yolov8n.pt \
-    --data datasets/coco/coco.yaml --epochs 50
-
-# 5. Benchmark all
-python -m ml.evaluation.benchmark \
-    --models models/onnx/ --device cpu --n-runs 200
-```
-
----
-
-## 📊 Dataset Support
-
-```bash
-# Download calibration images
-python datasets/scripts/download.py --dataset calibration
-
-# Download COCO val (800MB)
-python datasets/scripts/download.py --dataset coco --subset val
-
-# Download VisDrone (2.5GB)
-python datasets/scripts/download.py --dataset visdrone
-
-# Download demo videos
-python datasets/scripts/download.py --demo-videos
-```
-
----
-
-## 🚨 Alert System
-
-Configure in `.env`:
-```env
-TELEGRAM_BOT_TOKEN=your_bot_token
-TELEGRAM_CHAT_ID=your_chat_id
-DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
-SENDGRID_API_KEY=your_key
-ALERT_EMAIL=alerts@yourcompany.com
-```
-
----
-
-## 🔧 API Reference
-
-```http
-GET  /health                          System health
-GET  /api/v1/system/metrics           CPU/GPU/RAM metrics
-GET  /api/v1/models/                  List models
-POST /api/v1/models/load              Load a model
-POST /api/v1/detection/image          Detect in image
-POST /api/v1/detection/image/annotated  Detect + annotate
-GET  /api/v1/detection/benchmark      Benchmark current model
-WS   /ws/{camera_id}                  Live detection stream
-POST /api/v1/cameras/add              Add camera source
-POST /api/v1/models/export/onnx       Export to ONNX
-POST /api/v1/models/quantize          Quantize model
-```
-
----
-
-## 🧪 Testing
-
-```bash
-pytest tests/ -v --cov=backend --cov=ml
-```
-
----
-
-## 📄 Citation
-
-```bibtex
-@techreport{edge-ai-detection-2024,
-  title   = {Low-Latency Edge-Based Object Detection using Model Optimization Techniques},
-  author  = {Edge AI Research Lab},
-  year    = {2024},
-  url     = {https://github.com/yourusername/edge-ai-detection},
-  note    = {Technical Report TR-2024-01}
-}
-```
-
----
-
-## 📜 License
-
-MIT License — see [LICENSE](LICENSE) for details.
+MIT
