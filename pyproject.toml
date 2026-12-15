@@ -1,41 +1,39 @@
 [build-system]
 requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.backends.legacy:build"
+build-backend = "setuptools.build_meta"
 
 [project]
-name = "edge-ai-detection"
-version = "2.0.0"
-description = "Low-Latency Edge-Based Object Detection using Model Optimization Techniques"
-authors = [{ name = "Edge AI Research Team" }]
+name = "edgedet"
+version = "0.3.0"
+description = "Low-latency object detection on CPU: quantization, pruning and distillation of YOLOv8"
+authors = [{ name = "Aranya Ghosh", email = "aranyaghoshriku2801@gmail.com" }]
 license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.10"
-keywords = [
-    "object-detection", "edge-ai", "yolo", "quantization", "pruning",
-    "knowledge-distillation", "tensorrt", "onnx", "real-time", "computer-vision"
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.8",
+    "onnx>=1.15",
+    "onnxruntime>=1.17",
+    "onnxconverter-common>=1.14",
+    "onnxslim>=0.1.30",
+    "torch>=2.1",
+    "ultralytics>=8.3",
+    "torch-pruning>=1.4",
+    "tqdm",
 ]
-classifiers = [
-    "Development Status :: 5 - Production/Stable",
-    "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Topic :: Scientific/Engineering :: Artificial Intelligence",
-    "Topic :: Scientific/Engineering :: Image Recognition",
-]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pycocotools>=2.0.7", "matplotlib>=3.8", "pandas>=2.1"]
+
+[tool.setuptools]
+packages = ["edgedet"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-python_files = ["test_*.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = "-v --tb=short -p no:cacheprovider"
+pythonpath = ["."]
+addopts = "-q -p no:cacheprovider"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
 
 [tool.ruff]
-line-length = 100
-select = ["E", "F", "I", "N", "W", "UP"]
-ignore = ["E501", "N812"]
-
-[tool.mypy]
-python_version = "3.11"
-ignore_missing_imports = true
+line-length = 110
