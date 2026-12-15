@@ -1,0 +1,15 @@
+{
+  "ratio": 0.25,
+  "params_base": 3157200,
+  "macs_base": 4402208000,
+  "params_pruned": 1767248,
+  "macs_pruned": 2617542400,
+  "epochs": 2,
+  "imgsz": 640,
+  "batch": 8,
+  "lr": 0.0003,
+  "feat_weight": 0.0,
+  "teacher": "weights/yolov8n.pt",
+  "kd_fp32_mAP50_95": 0.26072792223243246,
+  "kd_int8_mAP50_95": 0.25910764858872065
+}
