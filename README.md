@@ -8,6 +8,11 @@ Pascal VOC2007 test set (4952 images) and timed on the same machine.
 The full write-up, including the experiments that did not work, is in
 [report/REPORT.md](report/REPORT.md).
 
+**Live demo:** [aranya2801.github.io/Low-Latency-Edge-Based-Object-Detection-using-Model-Optimization-Techniques](https://aranya2801.github.io/Low-Latency-Edge-Based-Object-Detection-using-Model-Optimization-Techniques/)
+runs the YOLOv8n 416 px INT8 model from the table below in your browser with ONNX Runtime
+Web. You can switch to FP32 and benchmark both on your own device. It runs on WebAssembly,
+so its timings are not comparable with the native numbers here.
+
 ## Main results
 
 Latency is the median of 300 runs at batch size 1 with 1 and 2 threads on a 2-core
@@ -88,9 +93,11 @@ edgedet/
 scripts/          one script per experiment, plus figures
 results/          every number in the report, as JSON / CSV
 report/REPORT.md  the write-up
+docs/             the browser demo (one HTML page, two ONNX models, sample images)
 ```
 
-Model files are not committed; the scripts rebuild them.
+Model files are not committed; the scripts rebuild them. The exception is the two demo
+models in `docs/models/` (16 MB together), which `scripts/export_demo.py` rebuilds.
 
 ## Caveats
 

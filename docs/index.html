@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge object detection demo: YOLOv8n INT8 vs FP32 in the browser</title>
+<meta name="description" content="Run the quantized YOLOv8n from this project in your browser with ONNX Runtime Web. Compare INT8 and FP32 latency on your own device.">
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66;
+    --line: #dddbd5; --accent: #0b6e4f; --accent-ink: #ffffff; --warn: #a33a1d;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9a9993;
+            --line: #34332f; --accent: #3fb88a; --accent-ink: #0d1f18; --warn: #e0785a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 48px; }
+  header h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--muted); max-width: 760px; }
+  header a, footer a { color: var(--accent); }
+  .layout { display: grid; grid-template-columns: 1fr 300px; gap: 20px; margin-top: 22px; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  .stage { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+           padding: 12px; min-height: 360px; display: flex; flex-direction: column; }
+  .canvas-wrap { position: relative; flex: 1; display: flex; align-items: center;
+                 justify-content: center; min-height: 320px; }
+  canvas#view { width: 100%; height: auto; max-height: 72vh; object-fit: contain;
+                border-radius: 6px; display: none; }
+  .placeholder { color: var(--muted); text-align: center; padding: 40px 10px; }
+  .samples { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .samples button { padding: 0; border: 2px solid transparent; border-radius: 6px;
+                    background: none; cursor: pointer; line-height: 0; }
+  .samples button.active { border-color: var(--accent); }
+  .samples img { width: 92px; height: 64px; object-fit: cover; border-radius: 4px; }
+  @media (max-width: 520px) {
+    .samples { flex-wrap: nowrap; }
+    .samples button { flex: 1; }
+    .samples img { width: 100%; height: 56px; }
+    .stage, .canvas-wrap { min-height: 0; }
+  }
+  aside { display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em;
+             color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line);
+         border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; padding: 8px 6px; background: transparent; color: var(--ink);
+                cursor: pointer; font: inherit; font-size: 14px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .seg small { display: block; font-size: 11px; opacity: 0.8; font-weight: 400; }
+  .row { display: flex; gap: 8px; }
+  .btn { flex: 1; border: 1px solid var(--line); background: transparent; color: var(--ink);
+         border-radius: 8px; padding: 8px 10px; cursor: pointer; font: inherit; font-size: 14px; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+  label.slider { display: block; font-size: 14px; margin-top: 10px; }
+  label.slider span { float: right; font-family: var(--mono); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  dl.stats { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; margin: 0; font-size: 14px; }
+  dl.stats dt { color: var(--muted); }
+  dl.stats dd { margin: 0; font-family: var(--mono); text-align: right; }
+  #status { font-size: 13px; color: var(--muted); min-height: 1.4em; margin-top: 8px; }
+  #status.err { color: var(--warn); }
+  ul.dets { list-style: none; margin: 0; padding: 0; font-size: 14px; max-height: 180px; overflow: auto; }
+  ul.dets li { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  ul.dets li:last-child { border-bottom: 0; }
+  ul.dets i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  ul.dets b { font-weight: 500; }
+  ul.dets span { font-family: var(--mono); color: var(--muted); }
+  .note { font-size: 13px; color: var(--muted); margin: 0; }
+  footer { margin-top: 26px; font-size: 13px; color: var(--muted); max-width: 760px; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Edge object detection in the browser</h1>
+    <p>YOLOv8n at 416&nbsp;px, exported and statically quantized to INT8 with the code in
+      <a href="https://github.com/Aranya2801/Low-Latency-Edge-Based-Object-Detection-using-Model-Optimization-Techniques">this repo</a>,
+      running on your device with ONNX Runtime Web. Nothing is uploaded. Switch between INT8 and
+      FP32 to see what quantization does to speed and confidence on your own hardware.</p>
+  </header>
+
+  <div class="layout">
+    <section class="stage">
+      <div class="canvas-wrap">
+        <canvas id="view"></canvas>
+        <video id="cam" playsinline muted style="display:none"></video>
+        <div class="placeholder" id="placeholder">Loading the model&hellip;</div>
+      </div>
+      <div class="samples" id="samples"></div>
+    </section>
+
+    <aside>
+      <div class="card">
+        <h2>Model</h2>
+        <div class="seg" id="modelSeg">
+          <button data-m="int8" class="on">INT8<small>3.6 MB</small></button>
+          <button data-m="fp32">FP32<small>12.8 MB</small></button>
+        </div>
+        <label class="slider">Confidence threshold <span id="confVal">0.25</span>
+          <input type="range" id="conf" min="0.05" max="0.9" step="0.05" value="0.25"></label>
+        <label class="slider">NMS IoU <span id="iouVal">0.70</span>
+          <input type="range" id="iou" min="0.3" max="0.9" step="0.05" value="0.7"></label>
+      </div>
+
+      <div class="card">
+        <h2>Input</h2>
+        <div class="row">
+          <button class="btn" id="uploadBtn">Upload image</button>
+          <button class="btn" id="camBtn">Webcam</button>
+        </div>
+        <input type="file" id="file" accept="image/*">
+        <div class="row" style="margin-top:8px">
+          <button class="btn primary" id="benchBtn" disabled>Benchmark (30 runs)</button>
+        </div>
+        <div id="status"></div>
+      </div>
+
+      <div class="card">
+        <h2>Timing</h2>
+        <dl class="stats">
+          <dt>Preprocess</dt><dd id="tPre">&ndash;</dd>
+          <dt>Inference</dt><dd id="tInf">&ndash;</dd>
+          <dt>Decode + NMS</dt><dd id="tPost">&ndash;</dd>
+          <dt>Benchmark median</dt><dd id="tBench">&ndash;</dd>
+          <dt>Backend</dt><dd id="backend">&ndash;</dd>
+        </dl>
+      </div>
+
+      <div class="card">
+        <h2>Detections</h2>
+        <ul class="dets" id="dets"><li><span>none yet</span></li></ul>
+      </div>
+    </aside>
+  </div>
+
+  <footer>
+    <p>Browser timings come from WebAssembly on your CPU, so they are not comparable with the
+      numbers in the report, which use native ONNX Runtime with AVX-512 VNNI. The gap between
+      INT8 and FP32 is usually smaller here because WebAssembly has no VNNI instructions.
+      Post-processing is a JavaScript port of <code>edgedet/postprocess.py</code>: one label
+      per anchor, class-aware greedy NMS, at most 300 boxes. The model knows the 80 COCO classes.</p>
+    <p>Sample images are from the Pascal VOC2007 trainval set. Calibration for the INT8 model
+      used 128 other VOC2007 trainval images, never test images.</p>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+<script>
+const SIZE = 416;
+const MODELS = { int8: "models/yolov8n_416_int8.onnx", fp32: "models/yolov8n_416_fp32.onnx" };
+const SAMPLES = ["voc_000019.jpg", "voc_000078.jpg", "voc_000306.jpg", "voc_003240.jpg"];
+const NAMES = ["person","bicycle","car","motorcycle","airplane","bus","train","truck","boat",
+  "traffic light","fire hydrant","stop sign","parking meter","bench","bird","cat","dog","horse",
+  "sheep","cow","elephant","bear","zebra","giraffe","backpack","umbrella","handbag","tie",
+  "suitcase","frisbee","skis","snowboard","sports ball","kite","baseball bat","baseball glove",
+  "skateboard","surfboard","tennis racket","bottle","wine glass","cup","fork","knife","spoon",
+  "bowl","banana","apple","sandwich","orange","broccoli","carrot","hot dog","pizza","donut",
+  "cake","chair","couch","potted plant","bed","dining table","toilet","tv","laptop","mouse",
+  "remote","keyboard","cell phone","microwave","oven","toaster","sink","refrigerator","book",
+  "clock","vase","scissors","teddy bear","hair drier","toothbrush"];
+
+const $ = id => document.getElementById(id);
+const view = $("view"), vctx = view.getContext("2d");
+const lb = document.createElement("canvas"); lb.width = lb.height = SIZE;
+const lctx = lb.getContext("2d", { willReadFrequently: true });
+const cam = $("cam");
+
+let sessions = {}, modelKey = "int8", source = null, busy = false, camStream = null;
+let lastRaw = null, lastMeta = null, camTimes = [];
+
+ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+// Threads need cross-origin isolation, which GitHub Pages does not send.
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+
+function status(msg, err = false) { $("status").textContent = msg; $("status").className = err ? "err" : ""; }
+const ms = v => v.toFixed(1) + " ms";
+const median = a => { const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const color = c => `hsl(${(c * 137.508) % 360} 75% 48%)`;
+
+async function getSession(key) {
+  if (!sessions[key]) {
+    status(`Downloading ${key.toUpperCase()} model…`);
+    sessions[key] = ort.InferenceSession.create(MODELS[key], {
+      executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+    try {
+      const s = await sessions[key];
+      // throwaway runs so the first timing shown is not the WebAssembly warm-up
+      status(`Warming up ${key.toUpperCase()}…`);
+      const zeros = new ort.Tensor("float32", new Float32Array(3 * SIZE * SIZE).fill(0.5), [1, 3, SIZE, SIZE]);
+      for (let i = 0; i < 3; i++) await s.run({ [s.inputNames[0]]: zeros });
+    } catch (e) { delete sessions[key]; throw e; }
+    $("backend").textContent = `wasm, ${ort.env.wasm.numThreads} thread${ort.env.wasm.numThreads > 1 ? "s" : ""}`;
+    status("");
+  }
+  return sessions[key];
+}
+
+// Same letterbox as edgedet/data.py: keep aspect, pad with gray 114, centered.
+function letterbox(src, w, h) {
+  const r = Math.min(SIZE / h, SIZE / w);
+  const nw = Math.round(w * r), nh = Math.round(h * r);
+  const dw = (SIZE - nw) / 2, dh = (SIZE - nh) / 2;
+  const left = Math.round(dw - 0.1), top = Math.round(dh - 0.1);
+  lctx.fillStyle = "rgb(114,114,114)";
+  lctx.fillRect(0, 0, SIZE, SIZE);
+  lctx.drawImage(src, left, top, nw, nh);
+  const px = lctx.getImageData(0, 0, SIZE, SIZE).data;
+  const n = SIZE * SIZE, data = new Float32Array(3 * n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    data[i] = px[j] / 255; data[i + n] = px[j + 1] / 255; data[i + 2 * n] = px[j + 2] / 255;
+  }
+  return { tensor: new ort.Tensor("float32", data, [1, 3, SIZE, SIZE]), meta: { r, left, top, w, h } };
+}
+
+// Port of edgedet/postprocess.py
+function postprocess(out, meta, confThr, iouThr, maxDet = 300) {
+  const [, C, A] = out.dims, d = out.data, nc = C - 4;
+  const cand = [];
+  for (let a = 0; a < A; a++) {
+    let best = 0, bc = 0;
+    for (let c = 0; c < nc; c++) { const s = d[(4 + c) * A + a]; if (s > best) { best = s; bc = c; } }
+    if (best > confThr) {
+      const cx = d[a], cy = d[A + a], w = d[2 * A + a], h = d[3 * A + a];
+      cand.push({ x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2, s: best, c: bc });
+    }
+  }
+  cand.sort((p, q) => q.s - p.s);
+  let maxCoord = 0;
+  for (const b of cand) maxCoord = Math.max(maxCoord, b.x1, b.y1, b.x2, b.y2);
+  const off = maxCoord + 1, keep = [], dead = new Uint8Array(cand.length);
+  for (let i = 0; i < cand.length && keep.length < maxDet; i++) {
+    if (dead[i]) continue;
+    const a = cand[i]; keep.push(a);
+    const ao = a.c * off, aArea = Math.max(0, a.x2 - a.x1) * Math.max(0, a.y2 - a.y1);
+    for (let j = i + 1; j < cand.length; j++) {
+      if (dead[j]) continue;
+      const b = cand[j], bo = b.c * off;
+      const iw = Math.min(a.x2 + ao, b.x2 + bo) - Math.max(a.x1 + ao, b.x1 + bo);
+      const ih = Math.min(a.y2 + ao, b.y2 + bo) - Math.max(a.y1 + ao, b.y1 + bo);
+      if (iw <= 0 || ih <= 0) continue;
+      const inter = iw * ih, bArea = Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
+      if (inter / (aArea + bArea - inter + 1e-9) > iouThr) dead[j] = 1;
+    }
+  }
+  const clip = (v, hi) => Math.min(Math.max(v, 0), hi);
+  return keep.map(b => ({
+    x1: clip((b.x1 - meta.left) / meta.r, meta.w), y1: clip((b.y1 - meta.top) / meta.r, meta.h),
+    x2: clip((b.x2 - meta.left) / meta.r, meta.w), y2: clip((b.y2 - meta.top) / meta.r, meta.h),
+    s: b.s, c: b.c }));
+}
+
+function draw(src, dets) {
+  view.width = lastMeta.w; view.height = lastMeta.h;
+  vctx.drawImage(src, 0, 0, view.width, view.height);
+  const lw = Math.max(2, Math.round(Math.max(view.width, view.height) / 250));
+  const fs = Math.max(12, Math.round(Math.max(view.width, view.height) / 40));
+  vctx.font = `600 ${fs}px system-ui, sans-serif`; vctx.textBaseline = "top";
+  for (const b of dets) {
+    const col = color(b.c);
+    vctx.strokeStyle = col; vctx.lineWidth = lw;
+    vctx.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
+    const label = `${NAMES[b.c]} ${b.s.toFixed(2)}`;
+    const tw = vctx.measureText(label).width + 8, th = fs + 6;
+    const ty = b.y1 - th >= 0 ? b.y1 - th : b.y1;
+    vctx.fillStyle = col; vctx.fillRect(b.x1 - lw / 2, ty, tw, th);
+    vctx.fillStyle = "#fff"; vctx.fillText(label, b.x1 + 4 - lw / 2, ty + 3);
+  }
+  view.style.display = "block"; $("placeholder").style.display = "none";
+  const ul = $("dets"); ul.innerHTML = "";
+  if (!dets.length) ul.innerHTML = "<li><span>nothing above threshold</span></li>";
+  for (const b of dets.slice(0, 50)) {
+    const li = document.createElement("li");
+    li.innerHTML = `<b><i style="background:${color(b.c)}"></i>${NAMES[b.c]}</b><span>${b.s.toFixed(2)}</span>`;
+    ul.appendChild(li);
+  }
+}
+
+function refilter() {
+  if (!lastRaw || !source) return;
+  const t = performance.now();
+  const dets = postprocess(lastRaw, lastMeta, +$("conf").value, +$("iou").value);
+  $("tPost").textContent = ms(performance.now() - t);
+  draw(source.el, dets);
+}
+
+async function detect() {
+  if (!source || busy) return;
+  busy = true;
+  try {
+    const sess = await getSession(modelKey);
+    const t0 = performance.now();
+    const { tensor, meta } = letterbox(source.el, source.w, source.h);
+    const t1 = performance.now();
+    const out = await sess.run({ [sess.inputNames[0]]: tensor });
+    const t2 = performance.now();
+    lastRaw = out[sess.outputNames[0]]; lastMeta = meta;
+    const dets = postprocess(lastRaw, meta, +$("conf").value, +$("iou").value);
+    const t3 = performance.now();
+    $("tPre").textContent = ms(t1 - t0);
+    if (camStream) {
+      camTimes.push(t2 - t1); if (camTimes.length > 30) camTimes.shift();
+      $("tInf").textContent = ms(median(camTimes)) + " (med)";
+    } else $("tInf").textContent = ms(t2 - t1);
+    $("tPost").textContent = ms(t3 - t2);
+    draw(source.el, dets);
+    $("benchBtn").disabled = !!camStream;
+  } catch (e) {
+    console.error(e); status("Could not run the model: " + (e.message || e), true);
+  } finally { busy = false; }
+}
+
+async function benchmark() {
+  if (!source || camStream) return;
+  const btn = $("benchBtn"); btn.disabled = true;
+  try {
+    const sess = await getSession(modelKey);
+    const { tensor } = letterbox(source.el, source.w, source.h);
+    const feeds = { [sess.inputNames[0]]: tensor };
+    status("Warming up…");
+    for (let i = 0; i < 3; i++) await sess.run(feeds);
+    const times = [];
+    for (let i = 0; i < 30; i++) {
+      status(`Run ${i + 1} of 30…`);
+      const t = performance.now(); await sess.run(feeds); times.push(performance.now() - t);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    $("tBench").textContent = `${modelKey.toUpperCase()} ${ms(median(times))}`;
+    status(`${modelKey.toUpperCase()}: median ${ms(median(times))}, min ${ms(Math.min(...times))} over 30 runs.`);
+  } catch (e) { status("Benchmark failed: " + (e.message || e), true); }
+  finally { btn.disabled = false; }
+}
+
+function useImage(img) {
+  stopCam();
+  source = { el: img, w: img.naturalWidth, h: img.naturalHeight };
+  detect();
+}
+
+function loadImage(url) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+}
+
+// samples
+SAMPLES.forEach((f, i) => {
+  const b = document.createElement("button");
+  b.innerHTML = `<img src="samples/${f}" alt="sample ${i + 1}">`;
+  b.onclick = async () => {
+    document.querySelectorAll(".samples button").forEach(x => x.classList.remove("active"));
+    b.classList.add("active"); useImage(await loadImage("samples/" + f));
+  };
+  $("samples").appendChild(b);
+});
+
+$("uploadBtn").onclick = () => $("file").click();
+$("file").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  document.querySelectorAll(".samples button").forEach(x => x.classList.remove("active"));
+  const url = URL.createObjectURL(f);
+  try { useImage(await loadImage(url)); } catch { status("That file could not be read as an image.", true); }
+  e.target.value = "";
+};
+
+function stopCam() {
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  $("camBtn").textContent = "Webcam"; camTimes = [];
+}
+
+async function camLoop() {
+  if (!camStream) return;
+  await detect();
+  requestAnimationFrame(camLoop);
+}
+
+$("camBtn").onclick = async () => {
+  if (camStream) { stopCam(); $("benchBtn").disabled = !source; return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+  } catch (e) { status("Camera not available: " + (e.message || e), true); return; }
+  cam.srcObject = camStream; await cam.play();
+  document.querySelectorAll(".samples button").forEach(x => x.classList.remove("active"));
+  source = { el: cam, w: cam.videoWidth, h: cam.videoHeight };
+  $("camBtn").textContent = "Stop webcam"; $("benchBtn").disabled = true;
+  camLoop();
+};
+
+document.querySelectorAll("#modelSeg button").forEach(b => b.onclick = async () => {
+  if (b.dataset.m === modelKey) return;
+  document.querySelectorAll("#modelSeg button").forEach(x => x.classList.toggle("on", x === b));
+  modelKey = b.dataset.m; camTimes = []; $("tBench").textContent = "–";
+  if (!camStream) detect();
+});
+
+$("conf").oninput = e => { $("confVal").textContent = (+e.target.value).toFixed(2); refilter(); };
+$("iou").oninput = e => { $("iouVal").textContent = (+e.target.value).toFixed(2); refilter(); };
+$("benchBtn").onclick = benchmark;
+
+(async () => {
+  try {
+    await getSession("int8");
+    $("placeholder").textContent = "Pick a sample, upload an image, or start the webcam.";
+    document.querySelector(".samples button").click();
+  } catch (e) {
+    $("placeholder").textContent = "The model failed to load.";
+    status(String(e.message || e), true);
+  }
+})();
+</script>
+</body>
+</html>

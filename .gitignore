@@ -11,6 +11,7 @@ dist/
 /weights
 /models
 *.onnx
+!docs/models/*.onnx
 *.pt
 runs/
 
